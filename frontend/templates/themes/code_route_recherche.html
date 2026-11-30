@@ -1,0 +1,93 @@
+{% extends 'home/base.html' %}
+{% load static %}
+
+{% block content %}
+
+<h1>Rechercher dans le Code de la route</h1>
+
+<div class="container mt-4"
+     id="code-route"
+     data-article-url="{% url 'themes:code-route-article' %}">
+
+  <p>
+    <a href="{% url 'themes:code-route' %}">← Retour au sommaire</a>
+  </p>
+
+  <form method="get" class="row g-2 mb-4" role="search">
+    <div class="col-md-7">
+      <label for="q" class="visually-hidden">Mots-clés</label>
+      <input type="search" class="form-control" id="q" name="q" value="{{ q }}"
+             placeholder="Ex. : téléphone, alcoolémie, ceinture…"
+             minlength="2" maxlength="100" required>
+    </div>
+    <div class="col-md-3 d-flex align-items-center">
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="exacte" id="exacte" value="1"
+               {% if exacte %}checked{% endif %}>
+        <label class="form-check-label" for="exacte">Expression exacte</label>
+      </div>
+    </div>
+    <div class="col-md-2">
+      <button class="btn btn-primary w-100" type="submit">Rechercher</button>
+    </div>
+  </form>
+
+  {% if erreur %}
+    <div class="alert alert-warning">{{ erreur }}</div>
+
+  {% elif q %}
+    <p class="text-muted">
+      {{ total }} article{{ total|pluralize }} en vigueur trouvé{{ total|pluralize }}
+      (page {{ page }} sur {{ nb_pages }}).
+    </p>
+
+    {% for section in sections %}
+      <section class="mb-4">
+        <h2 class="h6 text-uppercase text-muted border-bottom pb-1">{{ section.title }}</h2>
+        <ul class="list-unstyled">
+          {% for article in section.articles %}
+            <li class="mb-3">
+              <a href="#"
+                 class="fw-semibold text-decoration-none"
+                 data-article-id="{{ article.id }}"
+                 data-bs-toggle="modal"
+                 data-bs-target="#modalArticle">
+                Article {{ article.num }}
+              </a>
+              {% if article.date_debut %}
+                <span class="small text-muted">· en vigueur depuis le {{ article.date_debut|date:"d/m/Y" }}</span>
+              {% endif %}
+              {% for extrait in article.extraits %}
+                <p class="small mb-0 ms-2">{{ extrait }}</p>
+              {% endfor %}
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% empty %}
+      <p>Aucun article trouvé.</p>
+    {% endfor %}
+
+    {% if nb_pages > 1 %}
+      <nav aria-label="Pagination des résultats">
+        <ul class="pagination">
+          {% if page_precedente %}
+            <li class="page-item">
+              <a class="page-link" href="?q={{ q|urlencode }}{% if exacte %}&amp;exacte=1{% endif %}&amp;page={{ page_precedente }}">← Précédent</a>
+            </li>
+          {% endif %}
+          {% if page_suivante %}
+            <li class="page-item">
+              <a class="page-link" href="?q={{ q|urlencode }}{% if exacte %}&amp;exacte=1{% endif %}&amp;page={{ page_suivante }}">Suivant →</a>
+            </li>
+          {% endif %}
+        </ul>
+      </nav>
+    {% endif %}
+  {% endif %}
+
+</div>
+
+{% include "themes/_modal_article.html" %}
+
+{% endblock %}
