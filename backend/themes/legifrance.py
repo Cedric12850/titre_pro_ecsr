@@ -1,29 +1,31 @@
-from datetime import date, datetime
+import hashlib
+import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
 
 import requests
 from django.conf import settings
 from django.core.cache import cache
-from concurrent.futures import ThreadPoolExecutor
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
 
 CODE_ROUTE_TEXT_ID = "LEGITEXT000006074228"
 CODE_ROUTE_SCT_CID = "LEGISCTA000006074228"
-ARTICLE_ID_RE = re.compile(r"^LEGIARTI\d{12}$")
-ORDRE_TYPES = {"L": 0, "R": 1, "D": 2, "A": 3}
-SUFFIXES = ["", "bis", "ter", "quater", "quinquies", "sexies", "septies", "octies", "novies", "decies"]
-ROMAINS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
+NOM_CODE_ROUTE = "Code de la route"
 
-TITRE_RE = re.compile(
-    r"^\s*(Livre|Titre|Chapitre|Section|Sous-section|Sous-paragraphe|Paragraphe)\s+"
-    r"([^\s:]+)(?:\s+(bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?",
-    re.IGNORECASE,
-)
+MAX_ARTICLES_SECTION = 150
+ARTICLE_ID_RE = re.compile(r"^LEGIARTI\d{12}$")
+SECTION_ID_RE = re.compile(r"^LEGISCTA\d{12}$")
 
 
 class LegifranceError(Exception):
     pass
 
 
+# ---------------------------------------------------------------
+# Authentification et appels à l'API
+# ---------------------------------------------------------------
 def _get_token():
     token = cache.get("piste_access_token")
     if token:
@@ -49,24 +51,36 @@ def _get_token():
 
 
 def _post(endpoint, payload):
-    resp = requests.post(
-        f"{settings.LEGIFRANCE_API_URL}{endpoint}",
-        json=payload,
-        headers={"Authorization": f"Bearer {_get_token()}"},
-        timeout=20,
-    )
-    if resp.status_code == 401:
-        # token expiré côté serveur : on le purge et on réessaie une fois
-        cache.delete("piste_access_token")
-        resp = requests.post(
+    def appel():
+        return requests.post(
             f"{settings.LEGIFRANCE_API_URL}{endpoint}",
             json=payload,
             headers={"Authorization": f"Bearer {_get_token()}"},
             timeout=20,
         )
+
+    resp = appel()
+    if resp.status_code == 401:
+        # token expiré côté serveur : on le purge et on réessaie une fois
+        cache.delete("piste_access_token")
+        resp = appel()
     if resp.status_code != 200:
         raise LegifranceError(f"Erreur Légifrance ({resp.status_code})")
     return resp.json()
+
+
+# ---------------------------------------------------------------
+# Tri et fusion des articles (L puis R puis D)
+# ---------------------------------------------------------------
+ORDRE_TYPES = {"L": 0, "R": 1, "D": 2, "A": 3}
+SUFFIXES = ["", "bis", "ter", "quater", "quinquies", "sexies", "septies", "octies", "novies", "decies"]
+ROMAINS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
+
+TITRE_RE = re.compile(
+    r"^\s*(Livre|Titre|Chapitre|Section|Sous-section|Sous-paragraphe|Paragraphe)\s+"
+    r"([^\s:]+)(?:\s+(bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?",
+    re.IGNORECASE,
+)
 
 
 def _lettre(num):
@@ -81,7 +95,7 @@ def _cle_article(article):
 
 
 def _marquer_groupes(articles):
-    """Indique où commence un nouveau groupe (L → R) pour aller à la ligne."""
+    """Indique où commence un nouveau groupe (L -> R) pour aller à la ligne."""
     precedent = None
     for i, a in enumerate(articles):
         a["saut"] = i > 0 and a["type"] != precedent
@@ -128,7 +142,7 @@ def _cle_noeud(noeud):
 
 
 def _fusionner(listes):
-    """Fusionne plusieurs listes de nœuds (législatif, réglementaire…) par numérotation."""
+    """Fusionne plusieurs listes de nœuds (législatif, réglementaire...) par numérotation."""
     groupes = {}
     for liste in listes:
         for noeud in liste:
@@ -169,11 +183,14 @@ def _normaliser(section):
     }
 
 
+# ---------------------------------------------------------------
+# Sommaire
+# ---------------------------------------------------------------
 def get_sommaire_code_route():
     """Sommaire du Code de la route : Livre > Titre > Chapitre > Section,
     avec les articles L puis R de chaque niveau. Mis en cache 24 h (hors BDD)."""
     aujourdhui = date.today().isoformat()
-    cache_key = f"legifrance_sommaire_code_route_v3_{aujourdhui}"   # v3 : nouvelle structure
+    cache_key = f"legifrance_sommaire_code_route_v3_{aujourdhui}"
 
     sommaire = cache.get(cache_key)
     if sommaire is not None:
@@ -203,14 +220,18 @@ def get_sommaire_code_route():
     return sommaire
 
 
+# ---------------------------------------------------------------
+# Un article
+# ---------------------------------------------------------------
 def _ts_vers_date(ms):
-    """L'API renvoie des timestamps en millisecondes."""
+    """L'API renvoie des timestamps en millisecondes. None si absent ou « sans fin » (2999)."""
     if not ms:
         return None
     try:
-        return datetime.fromtimestamp(ms / 1000).date()
+        d = datetime.fromtimestamp(ms / 1000).date()
     except (OSError, OverflowError, ValueError):
         return None
+    return None if d.year >= 2999 else d
 
 
 def get_article(article_id):
@@ -239,10 +260,9 @@ def get_article(article_id):
     return article
 
 
-MAX_ARTICLES_SECTION = 150
-SECTION_ID_RE = re.compile(r"^LEGISCTA\d{12}$")
-
-
+# ---------------------------------------------------------------
+# Tous les articles d'une section
+# ---------------------------------------------------------------
 def _trouver_noeud(noeuds, node_id):
     for n in noeuds:
         if n["id"] == node_id:
@@ -292,3 +312,93 @@ def get_articles_section(section_id):
         "affiches": len(articles),
         "articles": details,
     }
+
+
+# ---------------------------------------------------------------
+# Recherche par mots-clés
+# ---------------------------------------------------------------
+def _surligner(texte):
+    """Échappe tout le HTML, puis ne ré-autorise que <mark> (surlignage de l'API)."""
+    echappe = str(escape(texte or ""))
+    echappe = echappe.replace("&lt;mark&gt;", "<mark>").replace("&lt;/mark&gt;", "</mark>")
+    return mark_safe(echappe)
+
+
+def _date_iso(valeur):
+    """'2024-06-12T00:00:00.000+0000' -> date ; None si absente ou 2999 (sans fin)."""
+    if not valeur:
+        return None
+    try:
+        d = datetime.strptime(valeur[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return None if d.year >= 2999 else d
+
+
+def _payload_recherche(mots, exacte, page, page_size):
+    return {
+        "fond": "CODE_ETAT",
+        "recherche": {
+            "champs": [{
+                "typeChamp": "ALL",
+                "criteres": [{
+                    "typeRecherche": "EXACTE" if exacte else "TOUS_LES_MOTS_DANS_UN_CHAMP",
+                    "valeur": mots,
+                    "operateur": "ET",
+                }],
+                "operateur": "ET",
+            }],
+            "filtres": [
+                {"facette": "TEXT_NOM_CODE", "valeurs": [NOM_CODE_ROUTE]},
+                {"facette": "ARTICLE_LEGAL_STATUS", "valeurs": ["VIGUEUR"]},
+            ],
+            "pageNumber": page,
+            "pageSize": page_size,
+            "sort": "PERTINENCE",
+            "typePagination": "ARTICLE",
+            "operateur": "ET",
+        },
+    }
+
+
+def rechercher_code_route(mots, exacte=False, page=1, page_size=20):
+    """Recherche dans le Code de la route (articles en vigueur). Cache 1 h."""
+    mots = (mots or "").strip()[:100]
+    if len(mots) < 2:
+        raise LegifranceError("Saisissez au moins 2 caractères.")
+
+    payload = _payload_recherche(mots, exacte, page, page_size)
+    cle = "legifrance_recherche_" + hashlib.sha1(
+        json.dumps(payload, sort_keys=True).encode()
+    ).hexdigest()
+
+    resultat = cache.get(cle)
+    if resultat is not None:
+        return resultat
+
+    data = _post("/search", payload)
+
+    sections = []
+    for res in data.get("results") or []:
+        for sec in res.get("sections") or []:
+            articles = [{
+                "id": ex.get("id"),
+                "num": ex.get("num"),
+                "etat": ex.get("legalStatus"),
+                "date_debut": _date_iso(ex.get("dateDebut")),
+                "extraits": [_surligner(v) for v in (ex.get("values") or [])],
+            } for ex in (sec.get("extracts") or [])]
+            if articles:
+                sections.append({
+                    "id": sec.get("id"),
+                    "title": _surligner(sec.get("title")),
+                    "articles": articles,
+                })
+
+    nb_articles = sum(len(s["articles"]) for s in sections)
+    resultat = {
+        "sections": sections,
+        "total": data.get("totalArticleResultNumber") or nb_articles,
+    }
+    cache.set(cle, resultat, 60 * 60)
+    return resultat
