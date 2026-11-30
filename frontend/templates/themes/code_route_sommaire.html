@@ -1,0 +1,78 @@
+{% extends 'home/base.html' %}
+{% load static %}
+
+{% block content %}
+
+<h2>📚 Code de la route</h2>
+
+<div class="container mt-4">
+
+  <p class="text-muted">
+    Sommaire issu de
+    <a href="https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006074228/"
+       target="_blank" rel="noopener">Légifrance</a>
+    (version en vigueur du jour).
+  </p>
+
+  {% if erreur %}
+    <div class="alert alert-warning">{{ erreur }}</div>
+  {% else %}
+    <ul class="list-unstyled">
+      {% for section in sommaire.children %}
+        {% include "themes/_code_route_section.html" with section=section %}
+      {% empty %}
+        <li>Aucune section reçue.</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+</div>
+
+<div class="modal fade" id="modalArticle" tabindex="-1" aria-labelledby="modalArticleTitre" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modalArticleTitre">Article</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+      </div>
+      <div class="modal-body" id="modalArticleCorps">Chargement…</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const articleUrl = "{% url 'themes:code-route-article' %}";
+  const modalEl = document.getElementById("modalArticle");
+  const titreEl = document.getElementById("modalArticleTitre");
+  const corpsEl = document.getElementById("modalArticleCorps");
+
+  modalEl.addEventListener("show.bs.modal", async (event) => {
+    const id = event.relatedTarget.dataset.articleId;
+    titreEl.textContent = "Article";
+    corpsEl.textContent = "Chargement…";
+
+    try {
+      const resp = await fetch(`${articleUrl}?id=${encodeURIComponent(id)}`);
+      const data = await resp.json();
+
+      if (!resp.ok) {
+        corpsEl.innerHTML = `<div class="alert alert-warning">${data.erreur || "Erreur"}</div>`;
+        return;
+      }
+
+      titreEl.textContent = `Article ${data.num}`;
+      corpsEl.innerHTML = `
+        <div>${data.texte_html}</div>
+        ${data.nota_html ? `<hr><div class="small text-muted">${data.nota_html}</div>` : ""}
+        <hr>
+        <p class="small text-muted mb-0">
+          En vigueur depuis le ${data.date_debut || "—"}
+          ${data.date_fin ? ` jusqu'au ${data.date_fin}` : ""}
+        </p>`;
+    } catch (e) {
+      corpsEl.innerHTML = '<div class="alert alert-danger">Impossible de contacter le serveur.</div>';
+    }
+  });
+</script>
+
+{% endblock %}

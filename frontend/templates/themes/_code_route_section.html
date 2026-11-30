@@ -1,0 +1,31 @@
+<li class="mb-1">
+  {% if section.children or section.articles %}
+    <details>
+      <summary class="fw-semibold">{{ section.title }}</summary>
+      <ul class="list-unstyled ms-4 mt-1">
+
+        {% for child in section.children %}
+          {% include "themes/_code_route_section.html" with section=child %}
+        {% endfor %}
+
+        {% for article in section.articles %}
+          <li>
+            <a href="#"
+               class="text-decoration-none article-link"
+               data-article-id="{{ article.id }}"
+               data-bs-toggle="modal"
+               data-bs-target="#modalArticle">
+              Article {{ article.num }}
+            </a>
+            {% if article.etat and article.etat != "VIGUEUR" %}
+              <span class="badge bg-secondary">{{ article.etat }}</span>
+            {% endif %}
+          </li>
+        {% endfor %}
+
+      </ul>
+    </details>
+  {% else %}
+    <span>{{ section.title }}</span>
+  {% endif %}
+</li>

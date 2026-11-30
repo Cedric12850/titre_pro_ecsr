@@ -1,11 +1,13 @@
 import random
 import re
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
-from django.views.generic import CreateView, ListView, DetailView
+from django.views.generic import CreateView, ListView, DetailView, TemplateView
 from django.urls import reverse_lazy
 
 from account.mixins import RoleRequiredMixin
+from .legifrance import LegifranceError, get_article, get_sommaire_code_route
 from .models import Categorie, ContentBlock, Reglementation, Theme
 from .forms import ContentBlockFormSet, ReglementationFormSet, ThemeForm
 from collections import defaultdict
@@ -194,3 +196,31 @@ class ReglementationListView(ListView):
 
         context['structure'] = structure
         return context
+
+class CodeRouteSommaireView(TemplateView):
+    template_name = "themes/code_route_sommaire.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        try:
+            context["sommaire"] = get_sommaire_code_route()
+        except LegifranceError as e:
+            context["erreur"] = str(e)
+        return context
+
+class CodeRouteArticleView(View):
+    def get(self, request):
+        article_id = request.GET.get("id", "")
+        try:
+            article = get_article(article_id)
+        except LegifranceError as e:
+            return JsonResponse({"erreur": str(e)}, status=502)
+
+        return JsonResponse({
+            "num": article["num"],
+            "etat": article["etat"],
+            "texte_html": article["texte_html"],
+            "nota_html": article["nota_html"],
+            "date_debut": article["date_debut"].strftime("%d/%m/%Y") if article["date_debut"] else "",
+            "date_fin": article["date_fin"].strftime("%d/%m/%Y") if article["date_fin"] else "",
+        })
