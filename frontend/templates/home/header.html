@@ -49,7 +49,7 @@
                     <!-- Thèmes -->
                     <li class="nav-item">
                         <a
-                            class="nav-link {% if 'themes' in request.path and 'reglementation' not in request.path %}active{% endif %}"
+                            class="nav-link {% if 'themes' in request.path and 'reglementation' not in request.path and 'code-de-la-route' not in request.path %}active{% endif %}"
                             href="{% url 'themes:theme-list' %}">
                             Les 57 thèmes
                         </a>
@@ -64,20 +64,12 @@
                         </a>
                     </li>
 
-                    <!-- Réglementation 
-                    <li class="nav-item">
-                        <a
-                            class="nav-link {% if 'reglementation' in request.path %}active{% endif %}"
-                            href="{% url 'themes:reglementation-list' %}" >
-                            Réglementation routière
-                        </a>
-                    </li>-->
                     <!-- Code de la route -->
-                        <li class="nav-item">
+                    <li class="nav-item">
                         <a
                             class="nav-link {% if 'code-de-la-route' in request.path %}active{% endif %}"
                             href="{% url 'themes:code-route' %}" >
-                            Code de la route
+                            Réglementation Routière
                         </a>
                     </li>
 

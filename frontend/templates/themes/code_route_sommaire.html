@@ -3,9 +3,12 @@
 
 {% block content %}
 
-<h2>📚 Code de la route</h2>
+<h1>Code de la route</h1>
 
-<div class="container mt-4">
+<div class="container mt-4"
+     id="code-route"
+     data-article-url="{% url 'themes:code-route-article' %}"
+     data-section-url="{% url 'themes:code-route-section' %}">
 
   <p class="text-muted">
     Sommaire issu de
@@ -28,6 +31,7 @@
 
 </div>
 
+<!-- Modale : un article -->
 <div class="modal fade" id="modalArticle" tabindex="-1" aria-labelledby="modalArticleTitre" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
     <div class="modal-content">
@@ -40,42 +44,7 @@
   </div>
 </div>
 
-<script>
-  const articleUrl = "{% url 'themes:code-route-article' %}";
-  const modalEl = document.getElementById("modalArticle");
-  const titreEl = document.getElementById("modalArticleTitre");
-  const corpsEl = document.getElementById("modalArticleCorps");
-
-  modalEl.addEventListener("show.bs.modal", async (event) => {
-    const id = event.relatedTarget.dataset.articleId;
-    titreEl.textContent = "Article";
-    corpsEl.textContent = "Chargement…";
-
-    try {
-      const resp = await fetch(`${articleUrl}?id=${encodeURIComponent(id)}`);
-      const data = await resp.json();
-
-      if (!resp.ok) {
-        corpsEl.innerHTML = `<div class="alert alert-warning">${data.erreur || "Erreur"}</div>`;
-        return;
-      }
-
-      titreEl.textContent = `Article ${data.num}`;
-      corpsEl.innerHTML = `
-        <div>${data.texte_html}</div>
-        ${data.nota_html ? `<hr><div class="small text-muted">${data.nota_html}</div>` : ""}
-        <hr>
-        <p class="small text-muted mb-0">
-          En vigueur depuis le ${data.date_debut || "—"}
-          ${data.date_fin ? ` jusqu'au ${data.date_fin}` : ""}
-        </p>`;
-    } catch (e) {
-      corpsEl.innerHTML = '<div class="alert alert-danger">Impossible de contacter le serveur.</div>';
-    }
-  });
-</script>
-
-
+<!-- Modale : tous les articles d'une section -->
 <div class="modal fade" id="modalSection" tabindex="-1" aria-labelledby="modalSectionTitre" aria-hidden="true">
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
     <div class="modal-content">
@@ -87,83 +56,5 @@
     </div>
   </div>
 </div>
-
-<script>
-  const sectionUrl = "{% url 'themes:code-route-section' %}";
-  const secModal = document.getElementById("modalSection");
-  const secTitre = document.getElementById("modalSectionTitre");
-  const secCorps = document.getElementById("modalSectionCorps");
-
-  // Le bouton est dans un <summary> : on empêche le repli/dépli du bloc au clic
-  document.addEventListener("click", (e) => {
-    if (e.target.closest(".btn-section")) e.preventDefault();
-  }, true);
-
-  const LIBELLES = { L: "Partie législative", R: "Partie réglementaire", D: "Partie réglementaire (décrets)" };
-
-  secModal.addEventListener("show.bs.modal", async (event) => {
-    const btn = event.relatedTarget;
-    secTitre.textContent = btn.dataset.sectionTitle;
-    secCorps.textContent = "Chargement des articles… (cela peut prendre quelques secondes la première fois)";
-
-    try {
-      const resp = await fetch(`${sectionUrl}?id=${encodeURIComponent(btn.dataset.sectionId)}`);
-      const data = await resp.json();
-
-      if (!resp.ok) {
-        secCorps.innerHTML = `<div class="alert alert-warning"></div>`;
-        secCorps.firstChild.textContent = data.erreur || "Erreur";
-        return;
-      }
-
-      secCorps.replaceChildren();
-
-      if (data.total > data.affiches) {
-        const alerte = document.createElement("div");
-        alerte.className = "alert alert-info";
-        alerte.textContent = `Seuls les ${data.affiches} premiers articles sur ${data.total} sont affichés. Choisissez un niveau plus précis pour voir la suite.`;
-        secCorps.append(alerte);
-      }
-
-      let typePrecedent = null;
-      data.articles.forEach((a) => {
-        if (a.type !== typePrecedent) {
-          const sep = document.createElement("h6");
-          sep.className = "text-uppercase text-muted border-bottom pb-1 mt-4";
-          sep.textContent = LIBELLES[a.type] || "Autres articles";
-          secCorps.append(sep);
-          typePrecedent = a.type;
-        }
-
-        const bloc = document.createElement("section");
-        bloc.className = "mb-4";
-
-        const titre = document.createElement("h6");
-        titre.className = "fw-bold";
-        titre.textContent = `Article ${a.num}`;
-
-        const texte = document.createElement("div");
-        if (a.erreur) {
-          texte.className = "text-danger fst-italic";
-          texte.textContent = "Texte indisponible pour le moment.";
-        } else {
-          texte.innerHTML = a.texte_html;   // HTML officiel de Légifrance
-        }
-
-        bloc.append(titre, texte);
-
-        if (a.nota_html) {
-          const nota = document.createElement("div");
-          nota.className = "small text-muted mt-1";
-          nota.innerHTML = a.nota_html;
-          bloc.append(nota);
-        }
-        secCorps.append(bloc);
-      });
-    } catch (e) {
-      secCorps.innerHTML = '<div class="alert alert-danger">Impossible de contacter le serveur.</div>';
-    }
-  });
-</script>
 
 {% endblock %}
