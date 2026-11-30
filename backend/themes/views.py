@@ -7,7 +7,7 @@ from django.views.generic import CreateView, ListView, DetailView, TemplateView
 from django.urls import reverse_lazy
 
 from account.mixins import RoleRequiredMixin
-from .legifrance import LegifranceError, get_article, get_sommaire_code_route
+from .legifrance import LegifranceError, get_article, get_articles_section, get_sommaire_code_route
 from .models import Categorie, ContentBlock, Reglementation, Theme
 from .forms import ContentBlockFormSet, ReglementationFormSet, ThemeForm
 from collections import defaultdict
@@ -224,3 +224,11 @@ class CodeRouteArticleView(View):
             "date_debut": article["date_debut"].strftime("%d/%m/%Y") if article["date_debut"] else "",
             "date_fin": article["date_fin"].strftime("%d/%m/%Y") if article["date_fin"] else "",
         })
+        
+class CodeRouteSectionView(View):
+    def get(self, request):
+        try:
+            data = get_articles_section(request.GET.get("id", ""))
+        except LegifranceError as e:
+            return JsonResponse({"erreur": str(e)}, status=502)
+        return JsonResponse(data)
