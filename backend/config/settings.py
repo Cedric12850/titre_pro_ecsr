@@ -8,7 +8,9 @@ dotenv.load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = 'django-insecure-!z#u4l0)r^wa%s-lp01n22vx=e@)ohhvf7c!qa=r6-8x^e*+(='
 DEBUG = True
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ['localhost',
+    '127.0.0.1',
+    '0.0.0.0',]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -123,3 +125,15 @@ CKEDITOR_CONFIGS = {
 
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 DEFAULT_FROM_EMAIL = "no-reply@ecsr.fr"
+
+
+PISTE_CLIENT_ID = os.environ.get("PISTE_CLIENT_ID")
+PISTE_CLIENT_SECRET = os.environ.get("PISTE_CLIENT_SECRET")
+
+# Sandbox
+PISTE_OAUTH_URL = "https://sandbox-oauth.piste.gouv.fr/api/oauth/token"
+LEGIFRANCE_API_URL = "https://sandbox-api.piste.gouv.fr/dila/legifrance/lf-engine-app"
+
+# Production (à utiliser pour avoir le code réellement à jour)
+# PISTE_OAUTH_URL = "https://oauth.piste.gouv.fr/api/oauth/token"
+# LEGIFRANCE_API_URL = "https://api.piste.gouv.fr/dila/legifrance/lf-engine-app"
