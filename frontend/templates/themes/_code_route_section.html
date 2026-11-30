@@ -1,29 +1,41 @@
 <li class="mb-1">
   {% if section.children or section.articles %}
     <details>
-      <summary class="fw-semibold">{{ section.title }}</summary>
-      <ul class="list-unstyled ms-4 mt-1">
+      <summary class="{% if section.kind == 'livre' %}fs-5 fw-bold{% elif section.kind == 'titre' %}fw-bold{% else %}fw-semibold{% endif %}">
+        {{ section.title }}
+        {% if section.kind != 'livre' and section.nb_articles %}
+          <button type="button"
+                  class="btn btn-sm btn-outline-secondary ms-2 py-0 btn-section"
+                  data-section-id="{{ section.id }}"
+                  data-section-title="{{ section.title }}"
+                  data-bs-toggle="modal"
+                  data-bs-target="#modalSection"
+                  title="Afficher tous les articles">
+            📄 Tout lire ({{ section.nb_articles }})
+          </button>
+        {% endif %}
+      </summary>
 
-        {% for child in section.children %}
-          {% include "themes/_code_route_section.html" with section=child %}
-        {% endfor %}
-
-        {% for article in section.articles %}
-          <li>
+      {% if section.articles %}
+        <div class="d-flex flex-wrap column-gap-2 row-gap-1 ms-4 my-2">
+          {% for article in section.articles %}
+            {% if article.saut %}<span class="w-100"></span>{% endif %}
             <a href="#"
-               class="text-decoration-none article-link"
+               class="article-link text-decoration-none border rounded px-2 small"
                data-article-id="{{ article.id }}"
                data-bs-toggle="modal"
-               data-bs-target="#modalArticle">
-              Article {{ article.num }}
-            </a>
-            {% if article.etat and article.etat != "VIGUEUR" %}
-              <span class="badge bg-secondary">{{ article.etat }}</span>
-            {% endif %}
-          </li>
-        {% endfor %}
+               data-bs-target="#modalArticle">{{ article.num }}</a>
+          {% endfor %}
+        </div>
+      {% endif %}
 
-      </ul>
+      {% if section.children %}
+        <ul class="list-unstyled ms-4 mt-1">
+          {% for child in section.children %}
+            {% include "themes/_code_route_section.html" with section=child %}
+          {% endfor %}
+        </ul>
+      {% endif %}
     </details>
   {% else %}
     <span>{{ section.title }}</span>

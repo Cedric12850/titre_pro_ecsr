@@ -4,11 +4,20 @@ import re
 import requests
 from django.conf import settings
 from django.core.cache import cache
+from concurrent.futures import ThreadPoolExecutor
 
 CODE_ROUTE_TEXT_ID = "LEGITEXT000006074228"
 CODE_ROUTE_SCT_CID = "LEGISCTA000006074228"
 ARTICLE_ID_RE = re.compile(r"^LEGIARTI\d{12}$")
+ORDRE_TYPES = {"L": 0, "R": 1, "D": 2, "A": 3}
+SUFFIXES = ["", "bis", "ter", "quater", "quinquies", "sexies", "septies", "octies", "novies", "decies"]
+ROMAINS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 
+TITRE_RE = re.compile(
+    r"^\s*(Livre|Titre|Chapitre|Section|Sous-section|Sous-paragraphe|Paragraphe)\s+"
+    r"([^\s:]+)(?:\s+(bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?",
+    re.IGNORECASE,
+)
 
 
 class LegifranceError(Exception):
@@ -60,8 +69,92 @@ def _post(endpoint, payload):
     return resp.json()
 
 
+def _lettre(num):
+    m = re.match(r"[A-Za-z]+", num or "")
+    return m.group(0).upper() if m else ""
+
+
+def _cle_article(article):
+    """L avant R avant D, puis ordre numérique : L110-1 < L110-2 < L111-1."""
+    num = article.get("num") or ""
+    return (ORDRE_TYPES.get(_lettre(num), 9), [int(x) for x in re.findall(r"\d+", num)])
+
+
+def _marquer_groupes(articles):
+    """Indique où commence un nouveau groupe (L → R) pour aller à la ligne."""
+    precedent = None
+    for i, a in enumerate(articles):
+        a["saut"] = i > 0 and a["type"] != precedent
+        precedent = a["type"]
+    return articles
+
+
+def _romain(s):
+    total, prev = 0, 0
+    for c in reversed(s):
+        v = ROMAINS[c]
+        if v < prev:
+            total -= v
+        else:
+            total += v
+            prev = v
+    return total
+
+
+def _ordinal(texte):
+    """'Ier' -> 1, 'IV' -> 4, '2' -> 2, 'préliminaire' -> 0."""
+    t = texte.upper()
+    if t.startswith(("PRÉLIM", "PRELIM")):
+        return 0
+    if t.startswith("PREMIER"):
+        return 1
+    t = re.sub(r"(ER|RE)$", "", t)
+    if t.isdigit():
+        return int(t)
+    if t and all(c in ROMAINS for c in t):
+        return _romain(t)
+    return None
+
+
+def _cle_noeud(noeud):
+    """Clé de rapprochement : (type, numéro, suffixe), ex. ('livre', 1, 0)."""
+    titre = noeud.get("title") or ""
+    m = TITRE_RE.match(titre)
+    if m:
+        n = _ordinal(m.group(2))
+        if n is not None:
+            return (m.group(1).lower(), n, SUFFIXES.index((m.group(3) or "").lower()))
+    return ("autre", titre.strip().lower(), 0)
+
+
+def _fusionner(listes):
+    """Fusionne plusieurs listes de nœuds (législatif, réglementaire…) par numérotation."""
+    groupes = {}
+    for liste in listes:
+        for noeud in liste:
+            g = groupes.setdefault(_cle_noeud(noeud), {"noeud": noeud, "enfants": [], "articles": []})
+            g["enfants"].append(noeud["children"])
+            g["articles"].extend(noeud["articles"])
+
+    resultat = []
+    for idx, (cle, g) in enumerate(groupes.items()):
+        tri = (0, cle[1], cle[2], 0) if cle[0] != "autre" else (1, 0, 0, idx)
+        enfants = _fusionner(g["enfants"])
+        articles = _marquer_groupes(sorted(g["articles"], key=_cle_article))
+        resultat.append((tri, {
+            "id": g["noeud"]["id"],
+            "title": g["noeud"]["title"],
+            "etat": g["noeud"]["etat"],
+            "kind": cle[0],
+            "children": enfants,
+            "articles": articles,
+            "nb_articles": len(articles) + sum(c["nb_articles"] for c in enfants),
+        }))
+    resultat.sort(key=lambda x: x[0])
+    return [n for _, n in resultat]
+
+
 def _normaliser(section):
-    """Transforme un nœud de l'API en structure simple pour le template."""
     enfants = sorted(section.get("sections") or [], key=lambda s: s.get("intOrdre", 0))
     articles = sorted(section.get("articles") or [], key=lambda a: a.get("intOrdre", 0))
     return {
@@ -70,23 +163,24 @@ def _normaliser(section):
         "etat": section.get("etat"),
         "children": [_normaliser(s) for s in enfants],
         "articles": [
-            {"id": a.get("id"), "num": a.get("num"), "etat": a.get("etat")}
+            {"id": a.get("id"), "num": a.get("num"), "etat": a.get("etat"), "type": _lettre(a.get("num"))}
             for a in articles
         ],
     }
 
 
 def get_sommaire_code_route():
-    """Sommaire du Code de la route, mis en cache 24 h (hors base de données)."""
+    """Sommaire du Code de la route : Livre > Titre > Chapitre > Section,
+    avec les articles L puis R de chaque niveau. Mis en cache 24 h (hors BDD)."""
     aujourdhui = date.today().isoformat()
-    cache_key = f"legifrance_sommaire_code_route_{aujourdhui}"
+    cache_key = f"legifrance_sommaire_code_route_v3_{aujourdhui}"   # v3 : nouvelle structure
 
     sommaire = cache.get(cache_key)
     if sommaire is not None:
         return sommaire
 
     data = _post("/consult/code", {
-        "abrogated": False,            # False = uniquement les textes en vigueur
+        "abrogated": False,
         "textId": CODE_ROUTE_TEXT_ID,
         "searchedString": "code de la route",
         "date": aujourdhui,
@@ -94,15 +188,19 @@ def get_sommaire_code_route():
         "sctCid": CODE_ROUTE_SCT_CID,
     })
 
-    sommaire = {
-        "title": data.get("title"),
-        "children": [_normaliser(s) for s in sorted(
-            data.get("sections") or [], key=lambda s: s.get("intOrdre", 0)
-        )],
-    }
+    racine = [_normaliser(s) for s in (data.get("sections") or [])]
+    parties = [s for s in racine if (s["title"] or "").strip().lower().startswith("partie")]
+    autres = [s for s in racine if not (s["title"] or "").strip().lower().startswith("partie")]
+
+    if parties:
+        # on supprime le niveau « Partie législative / réglementaire » et on fusionne les livres
+        children = _fusionner([p["children"] for p in parties]) + _fusionner([autres])
+    else:
+        children = _fusionner([racine])
+
+    sommaire = {"title": data.get("title"), "children": children}
     cache.set(cache_key, sommaire, 60 * 60 * 24)
     return sommaire
-
 
 
 def _ts_vers_date(ms):
@@ -139,3 +237,58 @@ def get_article(article_id):
     }
     cache.set(cache_key, article, 60 * 60 * 24)
     return article
+
+
+MAX_ARTICLES_SECTION = 150
+SECTION_ID_RE = re.compile(r"^LEGISCTA\d{12}$")
+
+
+def _trouver_noeud(noeuds, node_id):
+    for n in noeuds:
+        if n["id"] == node_id:
+            return n
+        trouve = _trouver_noeud(n["children"], node_id)
+        if trouve:
+            return trouve
+    return None
+
+
+def _tous_articles(noeud):
+    articles = list(noeud["articles"])
+    for enfant in noeud["children"]:
+        articles.extend(_tous_articles(enfant))
+    return articles
+
+
+def get_articles_section(section_id):
+    """Tous les articles d'une section/chapitre/titre : les L, puis les R."""
+    if not SECTION_ID_RE.match(section_id or ""):
+        raise LegifranceError("Identifiant de section invalide")
+
+    sommaire = get_sommaire_code_route()          # déjà en cache
+    noeud = _trouver_noeud(sommaire["children"], section_id)
+    if not noeud:
+        raise LegifranceError("Section introuvable")
+
+    tous = sorted(_tous_articles(noeud), key=_cle_article)
+    articles = tous[:MAX_ARTICLES_SECTION]
+
+    _get_token()   # un seul token récupéré avant de lancer les requêtes en parallèle
+
+    def charger(a):
+        try:
+            d = get_article(a["id"])
+            return {"num": a["num"], "type": a["type"], "texte_html": d["texte_html"],
+                    "nota_html": d["nota_html"], "erreur": False}
+        except LegifranceError:
+            return {"num": a["num"], "type": a["type"], "texte_html": "", "nota_html": "", "erreur": True}
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        details = list(pool.map(charger, articles))
+
+    return {
+        "title": noeud["title"],
+        "total": len(tous),
+        "affiches": len(articles),
+        "articles": details,
+    }
